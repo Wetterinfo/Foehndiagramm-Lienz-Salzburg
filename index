@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Föhndiagramm Lienz-Salzburg</title>
+<style>
+:root{color-scheme:light;--bg:#eef3f6;--ink:#152632;--mute:#566a78;--line:#c3d0d9;--sued:#c2410c;--nord:#1d6fb8;--a:#2f855a;--b:#7c4db8;--fog:#64748b}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#101c25;--ink:#e6eef3;--mute:#9db0bd;--line:#2d424f;--sued:#fb8a4c;--nord:#6bb6f2;--a:#6fd09b;--b:#c29bf0;--fog:#a8b8c8}}
+body{margin:0 auto;max-width:760px;padding:16px;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+h1{margin:0;font-size:1.6rem}h2{font-size:1rem;margin:22px 0 4px}
+p,small{color:var(--mute)}
+svg{width:100%;display:block}
+svg text{fill:var(--mute);font-size:11px}
+input[type=number]{width:4em}
+input[type=range]{width:100%}
+table{width:100%;border-collapse:collapse}
+td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
+</style>
+</head>
+<body>
+<h1>Föhndiagramm Lienz-Salzburg</h1>
+<p id="status">Lade Wetterdaten …</p>
+<label>Schwelle ± <input id="th" type="number" value="4" step="0.5" min="0"> hPa</label>
+
+<h2>Druckdifferenz Lienz − Salzburg (hPa)</h2>
+<small>Orange Fläche: Südföhn möglich. Blaue Fläche: Nordföhn möglich.</small>
+<svg id="c1"></svg>
+<h2>Aktuell auf der Schmittenhöhe</h2>
+<div id="live">Lade …</div>
+<h2>Höhenwind von Süden, 850 hPa, ca. 1500 m (km/h)</h2>
+<small>Schwarz: Zell am See, grün: Lienz. Unter null kommt der Wind aus Norden.</small>
+<svg id="c2"></svg>
+<h2>Höhenwind von Süden, 700 hPa, ca. 3000 m (km/h)</h2>
+<svg id="c3"></svg>
+<h2>Nebel in Zell am See</h2>
+<small>Kurve: Temperatur minus Taupunkt (°C), nahe null ist die Luft gesättigt. Dunkle Fläche: Nebel wahrscheinlich, helle: möglich.</small>
+<svg id="c4"></svg>
+<h2>Zeitpunkt wählen</h2>
+<input id="t" type="range" min="0" value="0" aria-label="Zeitpunkt">
+<div id="now"></div>
+
+<h2>Tagesübersicht</h2>
+<table id="days"></table>
+
+<p><small>Prognose: DWD ICON, GeoSphere Austria C-LAEF und ECMWF über Open-Meteo.com (Modellwerte, keine Messungen). Schnee: lawine.at / avalanche.report. Die Schwelle ist ein nicht geeichter Startwert. Kein Ersatz für amtliche Wetter- oder Flugwetterprognosen.</small></p>
+
+<script>
+const P=[["Lienz",46.829,12.769,673],["Salzburg",47.800,13.044,424],["Zell am See",47.323,12.795,752],["Schmittenhöhe",47.329,12.737,1965]];
+const col=i=>P.map(p=>p[i]).join(",");
+const url=`https://api.open-meteo.com/v1/forecast?latitude=${col(1)}&longitude=${col(2)}&elevation=${col(3)}&hourly=temperature_2m,dew_point_2m,visibility,weather_code,wind_speed_10m,pressure_msl,relative_humidity_2m,wind_gusts_10m,wind_speed_850hPa,wind_direction_850hPa,wind_speed_700hPa,wind_direction_700hPa&timezone=Europe%2FVienna&forecast_days=5`;
+const $=id=>document.getElementById(id);
+let D,time,dp,s850,s700,w7,spread;
+const south=(v,d)=>v==null||d==null?null:-v*Math.cos(d*Math.PI/180);
+const f=(x,n=0)=>x==null?"–":x.toFixed(n);
+const when=s=>new Date(s).toLocaleString("de-AT",{weekday:"short",day:"numeric",month:"numeric",hour:"2-digit",minute:"2-digit"});
+function kind(i){
+  const th=Math.abs(+$("th").value);
+  if(dp[i]==null||s700[i]==null)return 0;
+  if(dp[i]>=th&&s700[i]>0)return 1;
+  if(dp[i]<=-th&&s700[i]<0)return -1;
+  return 0;
+}
+function fog(i){
+  const z=D[2],c=z.weather_code[i],v=z.visibility[i];
+  if(c===45||c===48||(v!=null&&v<1000))return 2;
+  if(spread[i]!=null&&spread[i]<=1&&z.wind_speed_10m[i]<8)return 1;
+  return 0;
+}
+const foehnShade=i=>{const k=kind(i);return k?[k>0?"sued":"nord",.22]:null};
+const fogShade=i=>{const k=fog(i);return k?["fog",k>1?.55:.25]:null};
+function chart(id,series,marks,shade,zero,step){
+  const W=360,H=240,L=28,n=time.length;
+  const all=series.flatMap(s=>s[0]).filter(v=>v!=null).concat(marks,marks.map(v=>-v),[1,-1]);
+  const top=Math.max(...all.map(Math.abs))*1.1,m=step?Math.ceil(top/step)*step:Math.ceil(top);
+  const x=i=>L+i*(W-L-4)/(n-1), y=v=>8+(m-v)*(H-30)/(zero?m:2*m);
+  let o="";
+  if(shade)for(let i=0;i<n;i++){const k=shade(i);if(k)o+=`<rect x="${x(i)}" y="8" width="${(W-L-4)/(n-1)+.3}" height="${H-30}" fill="var(--${k[0]})" opacity="${k[1]}"/>`}
+  const ticks=step?Array.from({length:2*m/step+1},(_,k)=>m-k*step):zero?[m,0]:[m,0,-m];
+  for(const v of ticks)o+=`<line x1="${L}" x2="${W-4}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="0" y="${y(v)+4}">${v}</text>`;
+  for(const v of marks)for(const q of [v,-v])o+=`<line x1="${L}" x2="${W-4}" y1="${y(q)}" y2="${y(q)}" stroke="var(--mute)" stroke-dasharray="3 3"/>`;
+  for(let i=0;i<n;i+=24)o+=`<line x1="${x(i)}" x2="${x(i)}" y1="8" y2="${H-22}" stroke="var(--line)"/><text x="${x(i)+3}" y="${H-6}">${new Date(time[i]).toLocaleDateString("de-AT",{weekday:"short",day:"numeric"})}</text>`;
+  for(const [a,c] of series){
+    let d="",pen="M";
+    a.forEach((v,i)=>{if(v==null){pen="M";return}d+=pen+x(i)+" "+y(v);pen="L"});
+    o+=`<path d="${d}" fill="none" stroke="${c}" stroke-width="2"/>`;
+  }
+  const i=+$("t").value;
+  o+=`<line x1="${x(i)}" x2="${x(i)}" y1="8" y2="${H-22}" stroke="var(--ink)"/>`;
+  $(id).setAttribute("viewBox",`0 0 ${W} ${H}`);
+  $(id).innerHTML=o;
+}
+function draw(){
+  chart("c1",[[dp,"var(--ink)"]],[Math.abs(+$("th").value)],foehnShade,false,4);
+  const C=["var(--ink)","var(--a)","var(--b)"];
+  chart("c2",s850.map((a,n)=>[a,C[n]]),[],null,false,10);
+  chart("c3",w7.map((a,n)=>[a,C[n]]),[],null,false,10);
+  chart("c4",[[spread,"var(--ink)"]],[],fogShade,true);
+  const i=+$("t").value,k=kind(i);
+  $("now").innerHTML=`<p><b style="color:var(--ink)">${when(time[i])}: ${k>0?"Südföhn möglich":k<0?"Nordföhn möglich":"kein Föhnsignal"}</b><br>Δp ${f(dp[i],1)} hPa<br>Nebel in Zell am See: ${["kein Signal","möglich","wahrscheinlich"][fog(i)]}</p><table><tr><th>Ort</th><th>Feuchte</th><th>Böen</th></tr>`+
+    [2,3].map(j=>`<tr><td>${P[j][0]}</td><td>${f(D[j].relative_humidity_2m[i])} %</td><td>${f(D[j].wind_gusts_10m[i])} km/h</td></tr>`).join("")+"</table>";
+  let rows="<tr><th>Tag</th><th>max. Δp</th><th>min. Δp</th><th>Föhnstunden S / N</th><th>Nebelstunden</th></tr>";
+  for(let a=0;a<time.length;a+=24){
+    const idx=[...Array(Math.min(24,time.length-a)).keys()].map(h=>a+h);
+    const v=idx.map(h=>dp[h]).filter(q=>q!=null);
+    if(!v.length)continue;
+    rows+=`<tr><td>${new Date(time[a]).toLocaleDateString("de-AT",{weekday:"short",day:"numeric",month:"numeric"})}</td><td>${f(Math.max(...v),1)}</td><td>${f(Math.min(...v),1)}</td><td>${idx.filter(h=>kind(h)>0).length} / ${idx.filter(h=>kind(h)<0).length}</td><td>${idx.filter(h=>fog(h)).length}</td></tr>`;
+  }
+  $("days").innerHTML=rows;
+}
+const load=m=>fetch(url+"&models="+m).then(r=>{if(!r.ok)throw new Error("HTTP "+r.status);return r.json()}).then(j=>j.map(x=>x.hourly));
+const mean=(...a)=>{const v=a.filter(x=>x!=null);return v.length?v.reduce((p,q)=>p+q,0)/v.length:null};
+const at=(H,k,v,i)=>H?.[k]?.[v]?.[i]??null;
+const pdiff=(H,i)=>{const a=at(H,0,"pressure_msl",i),b=at(H,1,"pressure_msl",i);return a==null||b==null?null:a-b};
+Promise.all([load("icon_seamless"),load("geosphere_claef_austria").catch(()=>null),load("ecmwf_ifs025").catch(()=>null)]).then(([I,G,E])=>{
+  time=I[0].time;
+  const second=(k,v,i)=>at(G,k,v,i)??at(E,k,v,i);
+  D=I.map((h,k)=>{
+    const o={...h};
+    for(const v of ["temperature_2m","dew_point_2m","wind_speed_10m","relative_humidity_2m","wind_gusts_10m"])o[v]=time.map((_,i)=>mean(at(I,k,v,i),second(k,v,i)));
+    o.weather_code=time.map((_,i)=>{const d=second(k,"weather_code",i);return d===45||d===48?d:at(I,k,"weather_code",i)});
+    return o;
+  });
+  dp=time.map((_,i)=>mean(pdiff(I,i),pdiff(G,i)??pdiff(E,i)));
+  const comp=(H,k,l,i)=>south(at(H,k,"wind_speed_"+l+"hPa",i),at(H,k,"wind_direction_"+l+"hPa",i));
+  const wind=l=>[2,0].map(k=>time.map((_,i)=>mean(comp(I,k,l,i),comp(E,k,l,i))));
+  s850=wind(850);w7=wind(700);s700=w7[0];
+  spread=D[2].temperature_2m.map((v,i)=>v==null||D[2].dew_point_2m[i]==null?null:v-D[2].dew_point_2m[i]);
+  $("t").max=time.length-1;
+  const now=Date.now(),start=time.findIndex(t=>new Date(t)>=now);
+  $("t").value=Math.max(0,start);
+  $("status").textContent="Stand des Abrufs: "+when(now)+". Mittelwert aus DWD ICON und "+(G?"GeoSphere C-LAEF (nach ca. 60 h ECMWF)":E?"ECMWF (GeoSphere nicht erreichbar)":"keinem zweiten Modell (nicht erreichbar)")+". Höhenwind: "+(E?"ICON und ECMWF.":"nur ICON.");
+  $("t").oninput=$("th").oninput=draw;
+  draw();
+}).catch(e=>{$("status").textContent="Die Daten konnten nicht geladen werden ("+e.message+"). Öffne die Datei in einem Browser mit Internetverbindung und lade neu."});
+</script>
+<script>
+(async()=>{
+  const el=document.getElementById("live");
+  const num=(x,d=0)=>x==null?"keine Daten":x.toFixed(d);
+  const dirs=["N","NO","O","SO","S","SW","W","NW"];
+  const get=async u=>{const r=await fetch(u);if(!r.ok)throw new Error(r.status);return r.json()};
+  const when=t=>new Date(t).toLocaleString("de-AT",{day:"numeric",month:"numeric",hour:"2-digit",minute:"2-digit"});
+  let snow="lädt …",last;
+  const show=(o,src)=>{
+    last=[o,src];
+    const dir=o.dd==null?"keine Daten":dirs[Math.round(o.dd/45)%8]+" ("+Math.round(o.dd)+"°)";
+    el.innerHTML="<table>"+[["Wind",num(o.ff)+" km/h"],["Windrichtung",dir],["Böen",num(o.fx)+" km/h"],["Temperatur",num(o.t,1)+" °C"],["Schneehöhe (lawine.at)",snow]].map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join("")+"</table><small>"+src+"</small>";
+  };
+  (async()=>{
+    const link='<br><small><a href="https://lawine.salzburg.at/daten/stationsdaten" target="_blank" rel="noopener">auf lawine.salzburg.at ansehen</a></small>';
+    try{
+      const g=await get("https://static.avalanche.report/eaws_weather_stations/linea.geojson");
+      const norm=s=>s.properties.name.toLowerCase().replace(/ö/g,"oe").trim();
+      const ok=s=>Number.isFinite(s.properties.HS)&&Date.now()-new Date(s.properties.date)<864e5;
+      const list=g.features.filter(s=>norm(s).startsWith("schmittenhoehe")&&ok(s));
+      const st=list.find(s=>norm(s)==="schmittenhoehe")||list.find(s=>norm(s).includes("schneemessfeld"))||list[0];
+      snow=st?Math.round(st.properties.HS)+" cm<br><small>Station "+st.properties.name+", "+when(st.properties.date)+"</small>":"kein aktueller Wert"+link;
+    }catch(e){snow="nicht abrufbar"+link}
+    if(last)show(...last);
+  })();
+  try{
+    const base="https://dataset.api.hub.geosphere.at/v1/station/current/tawes-v1-10min";
+    const meta=await get(base+"/metadata");
+    const st=meta.stations.find(x=>/schmitten/i.test(x.name)&&x.is_active!==false);
+    if(!st)throw new Error("Station fehlt");
+    const have=meta.parameters.map(p=>p.name);
+    const want=["TL","FF","FFX","DD"].filter(p=>have.includes(p));
+    const j=await get(`${base}?parameters=${want.join(",")}&station_ids=${st.id}`);
+    const p=j.features[0].properties.parameters;
+    const v=k=>p[k]?p[k].data.at(-1):null, kmh=x=>x==null?null:x*3.6;
+    show({t:v("TL"),ff:kmh(v("FF")),fx:kmh(v("FFX")),dd:v("DD")},"Wind und Temperatur: Messwerte der GeoSphere Austria (ungeprüft), Stand "+when(j.timestamps.at(-1)));
+  }catch(e){
+    try{
+      const c=(await get("https://api.open-meteo.com/v1/forecast?latitude=47.329&longitude=12.737&elevation=1965&current=temperature_2m,wind_speed_10m,wind_direction_10m,wind_gusts_10m&timezone=Europe%2FVienna")).current;
+      show({t:c.temperature_2m,ff:c.wind_speed_10m,fx:c.wind_gusts_10m,dd:c.wind_direction_10m},"Wind und Temperatur: Modellwerte von Open-Meteo, keine Messung. Stand "+when(c.time));
+    }catch(e2){show({},"Wind und Temperatur konnten nicht geladen werden. Lade die Seite neu.")}
+  }
+})();
+</script>
+</body>
+</html>
