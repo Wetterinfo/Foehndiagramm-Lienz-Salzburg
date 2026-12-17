@@ -155,7 +155,7 @@ Promise.all([load("icon_seamless"),load("geosphere_claef_austria").catch(()=>nul
       const ok=s=>Number.isFinite(s.properties.HS)&&Date.now()-new Date(s.properties.date)<864e5;
       const list=g.features.filter(s=>norm(s).startsWith("schmittenhoehe")&&ok(s));
       const st=list.find(s=>norm(s)==="schmittenhoehe")||list.find(s=>norm(s).includes("schneemessfeld"))||list[0];
-      snow=st?Math.round(st.properties.HS)+" cm<br><small>Station "+st.properties.name+", "+when(st.properties.date)+"</small>":"kein aktueller Wert"+link;
+      snow=st?Math.round(st.properties.HS*100)+" cm<br><small>Station "+st.properties.name+", "+when(st.properties.date)+"</small>":"kein aktueller Wert"+link;
     }catch(e){snow="nicht abrufbar"+link}
     if(last)show(...last);
   })();
